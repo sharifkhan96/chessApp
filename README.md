@@ -184,7 +184,7 @@ Probing any other agent (an engine, an LLM, a human) only needs an object with
 
 Chess has an enormous, fully legal, *interpretable* design space: a designed position
 is something a human can look at and understand ("this is a poisoned pawn; a greedy
-agent takes it"). I play chess at a top-1% level, which makes it possible to judge whether
+agent takes it"). I play chess at a top-1% level on chess.com (sharifdanish1), which makes it possible to judge whether
 the positions the optimiser invents are meaningful tests of chess understanding, and to
 act as a strong out-of-family black box myself.
 
