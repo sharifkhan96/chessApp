@@ -148,6 +148,40 @@ is lost. A strong human player is the right judge of whether the resulting posit
 meaningful, which is one reason I want to work on this.
 
 
+### 3. A human in the loop
+
+I ran the probe on myself (12 positions, 5% lapse rate; trace in
+[results/human_trace.md](results/human_trace.md)). The verdict was **noisy-lookahead with
+probability 1.00**, the same label the system gave the out-of-family depth-3 agent in the
+benchmark, and for the same reason.
+
+<p align="center"><img src="results/human_session_terminal.png" width="900"></p>
+
+| # | side | human move | models whose first choice it was | max P(move) under any non-random model |
+|---|---|---|---|---|
+| 1 | B | Qe4+ | look-mat, look-pos, look-caut, noisy-look | 1.00 |
+| 2 | B | Qc3+ | look-pos, look-caut | 0.48 |
+| 3 | B | Kb6 | greedy-mat, look-mat, noisy-greedy, noisy-look | 0.33 |
+| 4 | B | Nh6 | **none** | 0.07 |
+| 5 | B | Bb7 | **none** | 0.09 |
+| 6 | W | Ne2 | **none** | 0.04 |
+| 7 | B | Nxc6 | look-mat, look-pos, look-caut, noisy-look | 1.00 |
+| 8 | B | Qxg3+ | look-mat, look-pos, look-caut, noisy-look | 0.98 |
+| 9 | B | Rh8 | look-mat, look-caut, noisy-look | 0.96 |
+| 10 | W | Qg6+ | **none** | 0.08 |
+| 11 | W | b6 | **none** | 0.07 |
+| 12 | W | Bg5 | **none** | 0.03 |
+
+When my move coincided with a model's first choice it was always the two-ply family
+(forcing checks, a clean capture, a rook lift). The other half of the moves, quiet
+developing and prophylactic choices such as Ne2, b6 or Bg5, had near-zero probability
+under *every* model. Only the low-temperature hypothesis survives that, so "noisy
+lookahead" is really the system saying: *calculates at least two plies, and does things
+whose value none of my hypotheses can express.* The 6/12 unexplained moves, not the
+posterior, are the informative output; each one is a concrete hypothesis the program-search
+step in the roadmap should be able to propose (piece activity, king safety beyond
+attacker counts, pawn structure).
+
 ## Run it
 
 ```bash
@@ -158,27 +192,44 @@ pytest tests                                          # ~10 s
 
 python -m activechess.design_demo --out results       # evolve maximally informative positions, render SVGs
 python -m activechess.experiment  --out results       # active vs fixed vs random identification benchmark
-python -m activechess.human --steps 12                # be the black box yourself
+python -m activechess.human --steps 12                # be the black box yourself ('?' lists legal moves)
 ```
+
+Human mode mixes every hypothesis with a 5% lapse rate (`--lapse`), so one blunder or
+misread does not collapse the posterior onto the random mover; the board is drawn from
+White's side with letters (uppercase = White) and each position comes with a lichess link.
 
 Probing any other agent (an engine, an LLM, a human) only needs an object with
 `choose(board) -> chess.Move`; wrap it in `BlackBoxTarget` and call `run_adaptive`.
 
-## Roadmap (what I would do in the first weeks of the project)
+## Roadmap: from positions to games, from a menu to programs, from toy agents to frontier models
 
-1. **Learned hypotheses instead of a fixed menu.** ATLAS trains an ensemble of sparse
-   RNNs on the data collected so far and designs against *them*. The analogue here is an
-   ensemble of small policy networks (or symbolic evaluation functions found by program
-   search) fitted to the probed agent's moves, re-fitted every cycle.
-2. **Games, not positions.** Let an experiment be a short game against a scripted
-   opponent (horizon H moves) and estimate EIG by simulation, exactly as ATLAS does for
-   trajectories; and let the designer edit *rules* (board size, piece set, win condition),
-   not only piece placement, so that the design space is the space of games.
-3. **Real targets.** Maia (human-like chess at fixed Elo), Stockfish at various depths,
-   LLM chess players, and human players; compare the recovered models with what is known
-   about them (search depth, style, blunder rates).
-4. **Non-myopic design.** Replace greedy one-step EIG with batch / RL-based design that
-   plans sequences of positions.
+This repo is the loop. The three things that would turn it into a tool for studying
+how an advanced agent reasons are:
+
+1. **Hypotheses as programs, not a menu.** Replace the fixed eight agents with symbolic
+   hypotheses, Python programs that map a position to a move distribution, proposed by
+   an LLM-driven program search (FunSearch-style, as in *Discovering Symbolic Cognitive
+   Models from Human and Animal Behavior*) and re-fitted to the probed agent's moves
+   after every cycle. The likelihood, posterior and EIG code here stay unchanged: they only
+   need a policy per hypothesis. ATLAS does the same with an ensemble of sparse RNNs; a
+   program is the more interpretable choice, at the cost of a harder proposal step.
+2. **Design the game, not just the position.** Make an experiment a short game under
+   *generated rules*: a VGDL-style description of pieces, moves, win conditions and
+   rewards, so that the designer edits mechanics ("the knight also captures backwards",
+   "the king must reach the far rank") rather than only piece placement. EIG for a
+   multi-move experiment is then estimated by simulation, exactly as ATLAS does for
+   trajectories (self-agreement minus cross-agreement, Eq. 2 of that paper). The chess
+   position designer in this repo is the degenerate case: fixed rules, one move.
+3. **Frontier models as targets.** The target interface is one function, `choose(board)`,
+   so an LLM playing chess (or a generated game) from a textual description plugs in
+   directly. The question then becomes the real one: how many designed games does it take
+   to recover a faithful symbolic model of the LLM's strategy from behaviour alone, and
+   does the recovered program agree with the model's own stated reasoning?
+
+Smaller items: non-myopic (batch / RL) design instead of greedy one-step EIG; a
+plausibility constraint on designed positions (see the gallery discussion); Maia and
+Stockfish at fixed depths as calibrated targets.
 
 ## Why chess, and why me
 

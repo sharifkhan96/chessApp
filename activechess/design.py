@@ -65,6 +65,20 @@ def pairwise_kl(P: np.ndarray, prior: Optional[np.ndarray] = None) -> float:
     return float((W * KL).sum() / max(W.sum(), EPS))
 
 
+def with_lapse(P: np.ndarray, eps: float) -> np.ndarray:
+    """Mix every policy with a uniform 'lapse' component: p' = (1-eps) p + eps / A.
+
+    Softmax policies assign ~0 probability to moves they dislike, so one
+    unexpected move (a blunder, a misread, a different objective) would
+    otherwise collapse the posterior.  A lapse rate is the usual remedy in
+    cognitive modelling and keeps inference robust to misspecification.
+    """
+    if eps <= 0:
+        return P
+    A = P.shape[1]
+    return (1.0 - eps) * P + eps / A
+
+
 def design_objective(P: np.ndarray, prior: Optional[np.ndarray], kind: str = "mi") -> float:
     if kind == "mi":
         return mutual_information(P, prior)
