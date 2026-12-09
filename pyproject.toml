@@ -1,0 +1,16 @@
+[project]
+name = "activechess"
+version = "0.1.0"
+description = "Active experiment design for identifying how a chess-playing agent decides"
+requires-python = ">=3.10"
+dependencies = ["chess>=1.10", "numpy>=1.24", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["activechess"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
