@@ -1,0 +1,312 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{natbib}
+\usepackage{url}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newcommand{\KL}{\text{KL}}
+\newcommand{\Hyp}{\mathcal{H}}
+
+\title{Active Experiment Design on the Chessboard:\\
+Identifying Black-Box Agents, Exposing Misspecification,\\
+and Probing Human Play}
+
+\author{Sharif Danish\\
+King's College London\\
+\texttt{sharif.danish@kcl.ac.uk}
+\and
+Sara Dawoud\\
+ETH Z\"urich\\
+\texttt{sdawoud@ethz.ch}}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Understanding how an agent decides is easier when one can choose what to show it. We study this \emph{active} setting in chess, where an experiment is a single position, the response is the move played, and hypotheses about the agent are parametrised search programs (search depth, evaluation weights and a softmax temperature). With a finite hypothesis set and a one-move response, the expected information gain of a position is the exact mutual information between hypothesis and move, which makes every component of the loop cheap, exact and interpretable. We implement two designers (selection from a candidate pool and mutational hill climbing over positions), exact Bayesian inference, and a held-out predictive log-likelihood as a behavioural similarity score. Across in-family targets, adaptively designed positions identify the agent in a median of 2--5 probes, versus 7--14 for random positions and 3--16 for a fixed battery; the gain is largest for a stochastic agent. Hill climbing finds positions worth 1.36 nats against a best of 1.00 nats among 300 random positions, and pairwise designs reach the theoretical maximum of $\log 2$ nats by rediscovering textbook motifs such as the poisoned piece. Unconstrained design also produces chess-implausible positions, separating \emph{informative} from \emph{plausible} as objectives. Two out-of-family agents and a strong human player are all absorbed by the same ``noisy lookahead'' hypothesis; their held-out likelihood stops improving or degrades, and half of the human's moves are assigned near-zero probability by every hypothesis. We argue that these unexplained responses, rather than the posterior, are the useful output of a misspecified loop, and discuss how the testbed extends to program-valued hypotheses, generated games and frontier-model targets. Code and data are available.
+\end{abstract}
+
+\section{Introduction}
+
+A behavioural scientist studying an unknown agent, whether an animal, a person or a learned policy, has two levers: the model class used to explain the behaviour, and the experiments used to elicit it. Most of the recent effort in automated science has gone into the first lever. The second is at least as important: a fixed battery of stimuli wastes observations on questions whose answers are already known, and a carefully chosen stimulus can settle in one trial what a hundred random ones cannot. \citet{elteto2026atlas} recently made this point for reinforcement-learning agents in bandit tasks with ATLAS, a closed loop in which an ensemble of candidate models is fitted to the behaviour observed so far, the next experiment is chosen to maximise disagreement between the candidates, and the agent's response is used to update the ensemble.
+
+This paper transplants that loop to chess and asks what can be learned from the smallest version of the problem that is still non-trivial. Chess is an attractive host for three reasons. First, the experiment is a single position and the response is a single move, so the expected information gain of an experiment is an exact, closed-form mutual information rather than an approximation. Second, hypotheses about a chess agent can be written as small, readable programs: how deep it searches, what its evaluation rewards, how deterministic it is. These are the same qualitative questions one asks about any decision maker, and the resulting ``experiments'' can be read by a chess player. Third, chess has a century of human cognitive data and a large population of strong players \citep{degroot1965thought,chase1973perception,mcilroyyoung2020maia}, so the loop can be pointed at a human as easily as at a program.
+
+\textbf{Contributions.} We present \textsc{activechess}, a complete and reproducible implementation of active experiment design for identifying black-box chess agents, and five empirical findings obtained with it:
+\begin{enumerate}
+
+\item \textbf{Exact design.} With $K$ hypotheses and a one-move response, the expected information gain of a position is the mutual information $I(H;A\mid s)$, computable from the $K$ policies. We also implement the pairwise-divergence objective used by ATLAS and note that in this setting it is an upper bound on the exact quantity.
+
+\item \textbf{Adaptive design identifies agents several times faster than random or fixed probing}, with the largest gain for a stochastic agent, where a fixed battery keeps re-asking answered questions.
+
+\item \textbf{Designed positions are interpretable and reach the information-theoretic ceiling.} Pairwise designs separate ``one ply'' from ``two plies'' at $\log 2$ nats with a single hanging piece, and separate two temperatures by breadth rather than by one critical move. Unconstrained designs, however, are chess-implausible, which makes ``informative'' and ``plausible'' distinct objectives.
+
+\item \textbf{Misspecification is visible but not self-correcting.} Agents outside the hypothesis set are confidently absorbed by the nearest noisy hypothesis; the signal is a held-out predictive likelihood that peaks early and then falls, and a non-monotone posterior entropy.
+
+\item \textbf{A human in the loop.} The first author, a strong club player, was classified as the same noisy-lookahead hypothesis as an out-of-family search agent. Six of twelve moves were assigned near-zero probability by every hypothesis, and a lapse rate was necessary to stop a single misread move from collapsing the posterior.
+\end{enumerate}
+We close by relating these findings to the next steps the ATLAS programme calls for: hypotheses as symbolic programs, design over games rather than positions, and frontier models as targets.
+
+\section{Related work}
+
+\textbf{Bayesian experimental design.} Choosing experiments to maximise expected information gain goes back to \citet{lindley1956}; \citet{rainforth2024modern} review the modern, largely amortised, literature, including deep adaptive design \citep{foster2021dad}. In machine learning the same quantity appears as BALD \citep{houlsby2011bald}, the mutual information between a label and model parameters, and, with a predictive rather than parametric target, as EPIG \citep{bickfordsmith2023epig}. Our held-out log-likelihood score is prediction-oriented in that sense. In cognitive science, adaptive design optimisation \citep{cavagnaro2010ado,myung2013tutorial} uses mutual information to discriminate between computational models of a participant, which is exactly our use of it with chess programs as the models.
+
+\textbf{Automated theory learning.} ATLAS \citep{elteto2026atlas} closes the loop between model fitting and experiment design for reinforcement-learning agents: hypotheses are an ensemble of disentangled recurrent networks \citep{miller2023disrnn,jian2023tinyrnn}, experiments are bandit reward schedules, and the design objective is an approximation of expected information gain based on agreement between simulated trajectories, optimised by hill climbing with random restarts. We keep the loop and the optimiser and change the substrate: hypotheses become readable search programs, experiments become positions, and the objective becomes exact. The broader setting is sometimes called machine behaviour \citep{rahwan2019machine}; experiments that treat language models as psychological subjects \citep{binz2023cogpsych} and agents that probe neural networks with chosen stimuli \citep{shaham2024maia} are the closest analogues on the machine side.
+
+\textbf{Chess as a model system.} Chess programs built from depth-limited search over a weighted evaluation go back to \citet{shannon1950chess}; alpha--beta pruning \citep{knuth1975alphabeta} makes the small searches used here instantaneous, and modern engines \citep{silver2018alphazero} are far beyond our hypothesis class. Chess has also been a model system for human expertise since \citet{degroot1965thought} and \citet{chase1973perception}, and recently for aligning engines with human behaviour \citep{mcilroyyoung2020maia}. Procedural game description languages such as VGDL \citep{schaul2013vgdl,perezliebana2016gvgai} are the natural next substrate when the experiment is a game rather than a position.
+
+\section{Problem setting and method}
+
+\subsection{Hypotheses as parametrised search programs}
+\label{sec:hyp}
+
+A hypothesis $h$ is a stochastic policy $\pi_h(a\mid s)$ over the legal moves $a\in A(s)$ of a position $s$. Each is a depth-limited negamax search with alpha--beta pruning over a weighted static evaluation, turned into a policy by a softmax:
+\begin{equation}
+\pi_h(a\mid s) \;=\; \frac{\exp\!\big(\beta_h\, \bar v_h(s,a)\big)}{\sum_{a'\in A(s)} \exp\!\big(\beta_h\, \bar v_h(s,a')\big)}, \qquad
+\bar v_h(s,a) = \text{clip}\big(v_h(s,a), -30, 30\big), \tag{1}
+\end{equation}
+where $v_h(s,a)$ is the minimax value in pawn units of move $a$ under a search of depth $d_h$ with evaluation weights $w_h$, and $\beta_h$ is an inverse temperature. The static evaluation is a sum of four terms in pawn units: material (1, 3, 3, 5, 9 for pawn to queen), mobility ($0.1$ per square attacked, own minus opponent's), centre ($0.25$ per attack on d4, e4, d5, e5) and king safety ($0.3$ per enemy attack into the king's zone); $w_h$ weights these terms. Checkmate is scored at $\pm(100+\text{remaining depth})$ and stalemate at zero. A policy with $\beta_h=0$ or $d_h=0$ is the uniform random mover. Table~\ref{tab:hyp} lists the eight hypotheses used throughout. They were chosen to be qualitatively different along the three axes a chess coach would ask about: how far ahead a player calculates, what the player values, and how consistent the player is.
+
+\begin{table}[t]
+\centering
+\caption{The hypothesis set $\Hyp$. Evaluation weights are (material, mobility, centre, king safety).}
+\label{tab:hyp}
+\begin{tabular}{@{}llcll@{}}
+\toprule
+name & depth & $\beta$ & evaluation weights & informal reading \\
+\midrule
+greedy-material & 1 & 4 & (1, 0, 0, 0) & takes material, no calculation \\
+greedy-positional & 1 & 4 & (1, 1, 1, 0) & likes activity and the centre, no calculation \\
+lookahead-material & 2 & 4 & (1, 0, 0, 0) & sees the reply, counts material \\
+lookahead-positional & 2 & 4 & (1, 1, 1, 0) & sees the reply, values activity \\
+lookahead-cautious & 2 & 4 & (1, 0, 0, 1) & sees the reply, fears attacks on its king \\
+noisy-greedy & 1 & 1 & (1, 0, 0, 0) & greedy but inconsistent \\
+noisy-lookahead & 2 & 1 & (1, 0, 0, 0) & calculates but inconsistent \\
+random-mover & 0 & 0 & -- & uniform over legal moves \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The same class serves as the \emph{target}: an in-family target is a black box that samples from one of the eight policies; an out-of-family target samples from a policy that is not in $\Hyp$ (Section~\ref{sec:oof}); and an arbitrary black box (an engine, a program, a language model or a person) is anything that returns a legal move for a position.
+
+\subsection{Inference}
+
+Let $p_t(h)$ be the posterior over $\Hyp$ after $t$ probes, with $p_0$ uniform. After showing position $s_t$ and observing move $a_t$,
+\begin{equation}
+p_t(h) \;\propto\; p_{t-1}(h)\,\tilde\pi_h(a_t\mid s_t), \qquad
+\tilde\pi_h(a\mid s) = (1-\epsilon)\,\pi_h(a\mid s) + \frac{\epsilon}{|A(s)|}. \tag{2}
+\end{equation}
+The lapse rate $\epsilon$ mixes every policy with a uniform component, the usual device in psychophysics for guarding against responses the model cannot produce \citep{wichmann2001psychometric}. It is $\epsilon=0$ in the simulated benchmark, where the likelihood is exactly right, and $\epsilon=0.05$ when the target is a person (Section~\ref{sec:human}). We report the posterior entropy $\mathbb{H}[p_t]$, the maximum a posteriori hypothesis, and the first $t$ at which the true hypothesis reaches $p_t(h^\star)\ge 0.95$.
+
+Because no target of interest is really a member of $\Hyp$, we also score the posterior by how well it predicts behaviour. On a held-out battery of $M$ positions with the target's actual moves $a^\star_m$,
+\begin{equation}
+L_t \;=\; \frac{1}{M}\sum_{m=1}^{M} \log \sum_{h\in\Hyp} p_t(h)\,\pi_h(a^\star_m\mid s_m), \tag{3}
+\end{equation}
+the mean predictive log-likelihood of the posterior mixture. $L_t$ is a behavioural similarity between the target and the best explanation available in $\Hyp$; unlike $p_t(h^\star)$ it is defined for out-of-family targets, and, as Section~\ref{sec:oof} shows, it can fall while the posterior becomes more confident.
+
+\subsection{Design objective}
+\label{sec:design}
+
+An experiment is a position $s$ and the response is the move. The expected information gain of $s$ under the current posterior $p$ is the mutual information between hypothesis and move \citep{lindley1956},
+\begin{equation}
+U(s;p) \;=\; I(H;A\mid s) \;=\; \sum_{h} p(h) \sum_{a\in A(s)} \pi_h(a\mid s)\,
+\log \frac{\pi_h(a\mid s)}{\sum_{h'} p(h')\,\pi_{h'}(a\mid s)}, \tag{4}
+\end{equation}
+which is bounded by $\min(\log K, \log|A(s)|)$ and costs one $K\times|A(s)|$ matrix per position. There is nothing to approximate: all the difficulty of design is in searching over positions, not in scoring them.
+
+For comparison we also implement the objective of \citet{elteto2026atlas}, which for sequential tasks estimates disagreement between hypotheses from simulated trajectories as the self-agreement of a hypothesis minus its cross-agreement with the others. For a one-step experiment that difference is exactly a Kullback--Leibler divergence between policies, and the objective becomes the prior-weighted mean of pairwise divergences,
+\begin{equation}
+D(s;p) \;=\; \frac{\sum_{i\ne j} p_i\,p_j\,\KL\!\big(\pi_i(\cdot\mid s)\,\|\,\pi_j(\cdot\mid s)\big)}{\sum_{i\ne j} p_i\,p_j}. \tag{5}
+\end{equation}
+Writing the mutual information as $\sum_i p_i\,\KL(\pi_i\|\bar\pi)$ with $\bar\pi=\sum_j p_j\pi_j$, convexity of the divergence in its second argument gives $U(s;p)\le \sum_{i,j} p_i p_j \KL(\pi_i\|\pi_j)$, so the pairwise objective is an upper bound on the exact gain. Both objectives agree on which positions are useless (all policies identical) and both are maximised when the policies have disjoint support, but they can rank intermediate positions differently. All results below use the exact objective (4); the pairwise objective is available as an option.
+
+\subsection{Two designers}
+
+\textbf{Pool-based selection.} A pool of $N$ candidate positions is generated once, every hypothesis's policy is computed on each, and at step $t$ the designer picks $\arg\max_s U(s;p_{t-1})$ among positions not yet shown. Candidates are drawn half from random legal play of 6--40 plies from the initial position and half from ``sparse'' positions (two kings and two to nine random pieces), subject to the position being legal, not terminal and having at least three legal moves. This designer is cheap to run interactively because all policies are precomputed; it is the one used in the benchmark and with the human participant.
+
+\textbf{Mutational hill climbing.} Following the optimiser in ATLAS, a generative designer starts from a random position and repeatedly applies one piece-level edit (relocate a piece with probability $0.5$, remove one $0.2$, add one $0.2$, flip the side to move $0.1$), keeping the edit if it increases $U$, with a patience of 40 non-improving steps and random restarts. The output is a position together with an explanation: for each hypothesis, the move it would most probably play, so that each designed position can be read as a question (``do you take the rook?'') rather than only as a number. Figure~\ref{fig:loop} summarises the loop.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_loop.png}
+\caption{The closed loop. Hypotheses are parametrised search programs whose policies on a position are computed exactly; the designer chooses the position that maximises the expected information gain under the current posterior; the black box answers with a move; the posterior is updated with a lapse-robust likelihood. The read-outs include a prediction-oriented similarity score and, for targets outside the hypothesis set, the moves no hypothesis explains.}
+\label{fig:loop}
+\end{figure}
+
+\section{Experiments}
+
+All experiments use the eight hypotheses of Table~\ref{tab:hyp}, the exact objective, and the public implementation \citep{activechess2026} built on python-chess \citep{pythonchess}. Everything runs on a laptop CPU: computing all eight policies for the 480 pool and held-out positions took about two minutes with four worker processes, and each hill-climbing design took between two and seven minutes.
+
+\subsection{Does adaptive design identify an agent faster?}
+\label{sec:bench}
+
+\textbf{Setup.} A pool of $N=400$ candidate positions and a held-out battery of $M=80$ positions were generated with a fixed seed. For each target we ran 30 probes under three strategies: \emph{active}, which maximises $U(s;p_{t-1})$ at each step; \emph{static}, which shows the positions in decreasing order of $U(s;p_0)$, that is, the most informative positions under the uniform prior, fixed in advance; and \emph{random}, uniform over the pool. Positions are not repeated. Each (target, strategy) pair was run with five seeds, which vary the target's sampled moves. Targets were four members of $\Hyp$ spanning the three axes (greedy-material, lookahead-positional, lookahead-cautious, noisy-lookahead) and the two out-of-family agents of Section~\ref{sec:oof}.
+
+\begin{table}[t]
+\centering
+\caption{Benchmark on in-family targets. ``Probes to 95\%'' is the first probe at which the posterior on the true hypothesis reaches $0.95$, reported as the median and range over five seeds. ``Entropy at 5'' is the mean posterior entropy in nats after five probes (prior: $\log 8 = 2.08$). $L_{30}$ is the held-out predictive log-likelihood (Eq.~3) after 30 probes. The true hypothesis was the MAP hypothesis at the end of every run under every strategy.}
+\label{tab:bench}
+\small
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{probes to 95\%} & \multicolumn{3}{c}{entropy at 5} & \multicolumn{3}{c}{$L_{30}$} \\
+target & active & static & random & active & static & random & active & static & random \\
+\midrule
+greedy-material      & 5 (4--6) & 5 (5--23) & 7 (4--17)  & 0.19 & 0.38 & 0.54 & $-1.07$ & $-1.07$ & $-1.06$ \\
+lookahead-positional & 3 (2--5) & 9 (3--20) & 10 (4--18) & 0.02 & 0.49 & 0.92 & $-0.62$ & $-0.62$ & $-0.62$ \\
+lookahead-cautious   & 2 (2--5) & 3 (3--9)  & 8 (4--12)  & 0.02 & 0.16 & 0.81 & $-0.68$ & $-0.68$ & $-0.68$ \\
+noisy-lookahead      & 4 (3--4) & 16 (4--26) & 14 (5--19) & 0.06 & 0.59 & 0.79 & $-1.60$ & $-1.60$ & $-1.60$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_benchmark.png}
+\caption{Identification curves averaged over targets and seeds (shaded: one standard error). Left: posterior probability of the true hypothesis for in-family targets. Middle: posterior entropy for all targets. Right: held-out predictive log-likelihood of the target's moves for all targets. Active design (solid red) dominates the fixed informative battery (dashed blue) and random positions (dotted grey) on all three measures.}
+\label{fig:bench}
+\end{figure}
+
+\textbf{Results.} Table~\ref{tab:bench} and Figure~\ref{fig:bench} give the outcome. Adaptive design reached 95\% posterior confidence in a median of 2--5 probes, against 7--14 for random positions and 3--16 for the fixed battery, and did so reliably: its worst seed on any target needed six probes, whereas the fixed battery needed up to 26 and random positions up to 19. After five probes the posterior entropy under active design was between 0.02 and 0.19 nats; the two baselines were still between 0.16 and 0.92 nats. By 30 probes all three strategies had converged to the true hypothesis and to the same held-out likelihood, so the benefit of design is in sample efficiency, not in the asymptote.
+
+Two details are informative. First, the first position chosen by the active and static strategies is the same (the pool maximiser of $U$ under the uniform prior, worth 1.00 nats), so the two strategies differ only in what happens after the first answer; the whole advantage of adaptivity is in conditioning the second question on the first answer. Second, the gain is largest for the stochastic target. Noisy-lookahead took a median of 16 probes under the fixed battery, worse than random, because the battery's most ``globally informative'' positions are designed to separate all eight hypotheses at once and are answered ambiguously by a high-temperature agent, so the same ambiguous question is asked again and again. The adaptive designer instead switches, once the posterior has concentrated on the two-ply family, to positions that separate the low- and high-temperature members of that family. A fixed battery cannot do this however well it is chosen.
+
+\subsection{What do designed positions look like?}
+\label{sec:designs}
+
+\textbf{Random positions are poor experiments.} On a fresh pool of 300 random positions the expected information gain under the uniform prior had mean 0.41 nats, median 0.36, 90th percentile 0.74 and maximum 1.00, against an upper bound of $\log 8 = 2.08$ (Figure~\ref{fig:hist}). The reason is simple: in most positions there is one obvious move (a free capture, a forced recapture, the only sensible retreat) and every hypothesis plays it, so the answer carries no information about which hypothesis one is facing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/fig_eig_hist.png}
+\caption{Expected information gain of 300 random candidate positions (grey) versus the eight positions found by hill climbing from random starts (red lines; the bold line is the best, 1.36 nats). Every restart beat the best random position.}
+\label{fig:hist}
+\end{figure}
+
+\textbf{Hill climbing finds far more informative positions.} Eight restarts of the mutational designer with up to 250 edits each reached 1.355, 1.313, 1.228, 1.144, 1.111, 1.102, 1.084 and 1.076 nats. The worst restart beat the best of 300 random positions. Figure~\ref{fig:global} shows the two best designs. In the first, White to move, every hypothesis has a different answer: greedy-material promotes with cxb8=Q (and noisy-greedy agrees with probability 0.70), greedy-positional takes the queen with Qxf4, lookahead-positional gives check with Rh8+, lookahead-cautious with Qg8+, and the two material-counting two-ply agents prefer exd7+ but only with probability about 0.2 each, because for them the position contains several nearly equal captures.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig_global.png}
+\caption{The two best positions found by hill climbing under the uniform prior. Arrows mark the most probable move of each group of hypotheses; boards are drawn from the side to move. The positions are maximally informative and chess-implausible: multiple queens, pieces hanging everywhere, no structure a game would produce.}
+\label{fig:global}
+\end{figure}
+
+\textbf{Pairwise designs are interpretable and reach the ceiling.} Concentrating the prior on two hypotheses asks the designer for the position that tells them apart; the maximum is $\log 2 = 0.693$ nats. Figure~\ref{fig:pairs} shows four such designs. Greedy-material versus lookahead-material reached 0.693, the exact maximum, with a single idea: a black rook hangs on h4 while White's own queen on e4 is attacked by the knight on f6; the one-ply agent takes the rook (Nxh4, worth $+23$ pawns to it) and loses the queen to Nxe4, whereas the two-ply agents, which see that reply, prefer the check Bxb4+ ($+19$ at depth two against $+14$ for the capture). This is the poisoned-piece motif a coach uses to test whether a student calculates at all, rediscovered by an optimiser that knows nothing about pedagogy. Lookahead-material versus lookahead-positional (0.687) and versus lookahead-cautious (0.690) are likewise one-move questions: is activity worth more than a pawn, is the king's safety worth more than a rook. The hardest pair was greedy-material versus noisy-greedy (0.423). These two hypotheses differ only in temperature, so no single critical move can separate them; the designer instead produced a position with several nearly equal captures, in which the sharp agent concentrates its probability on one move and the noisy agent spreads it over all of them. Depth and values are identified by one critical move; temperature is identified by breadth.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig_pairs.png}
+\caption{Pairwise designs: the position that best separates two named hypotheses (prior $0.5/0.5$ on the pair). Boards are drawn from the side to move, so (b)--(d) have rank 1 at the top. (a) greedy-material vs lookahead-material: a rook hangs on h4, but White's queen on e4 is attacked; taking the rook loses the queen one move later. (b) lookahead-material vs lookahead-positional. (c) lookahead-material vs lookahead-cautious. (d) greedy-material vs noisy-greedy: no single move separates two temperatures, so the design offers several nearly equal captures.}
+\label{fig:pairs}
+\end{figure}
+
+\textbf{Informative is not plausible.} The global designs in Figure~\ref{fig:global} are chaotic: two black queens, pieces en prise on half the board, no pawn structure. They maximise disagreement by exploiting the crude evaluation functions of the hypotheses rather than by posing a chess question, and a strong player would learn little from them. This is a general property of unconstrained design against a small hypothesis class, and it means that \emph{informative} and \emph{plausible} must be treated as two objectives: either the candidate space is restricted (positions reachable from real games, or scored by a plausibility prior) or plausibility enters the utility. The pairwise designs, which have fewer degrees of freedom to exploit, are considerably more natural, which suggests that constraining the prior is itself a way of constraining the positions.
+
+\subsection{Misspecification}
+\label{sec:oof}
+
+\textbf{Setup.} Two targets outside $\Hyp$ were probed with the same protocol as the benchmark. The first, \emph{deep-material}, searches three plies with the material evaluation and $\beta=4$; it differs from the hypotheses only in depth. The second, \emph{greedy-cautious-hot}, searches one ply with weights $(1, 0.5, 0, 2)$ and $\beta=2$; it combines terms no hypothesis combines.
+
+\textbf{Results.} Figure~\ref{fig:pertarget} gives the per-target curves. In every run and under every strategy, deep-material was identified as \emph{noisy-lookahead}, the two-ply material agent with high temperature, with the posterior entropy dropping to zero. The explanation is that the extra ply of search produces moves which, from the point of view of a two-ply model, look like occasional noise; the only hypothesis that tolerates such moves is the noisy one. The held-out likelihood tells a different story from the posterior: it was $-1.77$ under the prior, improved to $-1.67$ after the first probe, and then \emph{fell} to $-1.80$ as the posterior concentrated. More data made the predictions worse, because the data were used to choose between wrong models. The second target behaved similarly: it was labelled greedy-material in 10 of 15 runs and noisy-greedy or greedy-positional otherwise; its held-out likelihood peaked at $-1.32$ after one probe and ended between $-1.40$ and $-1.47$; and its posterior entropy under active design was still $0.16$ nats after 30 probes, having risen and fallen several times, which never happens for an in-family target.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_per_target.png}
+\caption{Held-out predictive log-likelihood of the target's moves (Eq.~3) for each target, mean over five seeds with one standard error shaded. For the four in-family targets it rises and plateaus at the value of the true hypothesis. For the two out-of-family targets (bottom right) it peaks after the first probe and then declines or oscillates while the posterior becomes confident.}
+\label{fig:pertarget}
+\end{figure}
+
+The practical lesson is that the loop, as specified, is not self-correcting: nothing in the design objective or the posterior notices that the hypothesis class is wrong. Two cheap diagnostics do notice. A held-out likelihood that stops improving while the entropy keeps falling, and a posterior entropy that is non-monotone, are both easy to compute and both indicate that the next step should be to change the hypothesis class, not to run more probes.
+
+\subsection{A human in the loop}
+\label{sec:human}
+
+\textbf{Protocol.} The interactive mode of the implementation builds a pool of 250 candidate positions, then for twelve rounds shows the position with the highest expected information gain under the current posterior, prints a board, a FEN and a link to an online analysis board, reads a move in standard notation and prints the posterior and the move each hypothesis would have played. The positions are independent puzzles, not a game. The participant was the first author, a tournament-strength player rated in the top percentile on a large online platform; this is a self-experiment used to test the loop against a target that is certainly outside $\Hyp$, not a human-subjects study. The lapse rate was $\epsilon=0.05$.
+
+\textbf{Why a lapse rate.} In a first attempt without one, the participant misread a mirrored board and played a move that every non-random hypothesis assigned probability of order $10^{-3}$. One observation drove the posterior to the random mover with probability $0.99$, after which every candidate position had expected information gain near 0.01 nats, because nothing discriminates between hypotheses when the posterior is already certain. With $\epsilon=0.05$ the same observation moves the posterior on the random mover to 0.74 and the loop recovers within two further moves. The instrumentation also mattered: a board drawn consistently from White's side, an explicit statement of the side to move, a forgiving move parser and a listing of legal moves on request removed every remaining source of spurious ``unexpected'' moves.
+
+\begin{table}[t]
+\centering
+\caption{The twelve-position human session (lapse rate 0.05). ``Explained by'' lists the hypotheses whose most probable move the participant played; ``max $\pi_h$'' is the highest probability any non-random hypothesis gave the move. Posterior entropy is after the move.}
+\label{tab:human}
+\small
+\begin{tabular}{@{}clllcc@{}}
+\toprule
+\# & side & move & explained by (first choice of) & max $\pi_h$ & entropy \\
+\midrule
+1  & Black & Qe4+  & all four two-ply hypotheses & 1.00 & 1.38 \\
+2  & Black & Qc3+  & lookahead-positional, lookahead-cautious & 0.48 & 0.76 \\
+3  & Black & Kb6   & greedy-material, lookahead-material, both noisy & 0.33 & 1.16 \\
+4  & Black & Nh6   & none & 0.07 & 1.24 \\
+5  & Black & Bb7   & none & 0.09 & 0.97 \\
+6  & White & Ne2   & none & 0.04 & 0.36 \\
+7  & Black & Nxc6  & all four two-ply hypotheses & 1.00 & 0.30 \\
+8  & Black & Qxg3+ & all four two-ply hypotheses & 0.98 & 0.87 \\
+9  & Black & Rh8   & lookahead-material, lookahead-cautious, noisy-lookahead & 0.96 & 0.91 \\
+10 & White & Qg6+  & none & 0.08 & 0.66 \\
+11 & White & b6    & none & 0.07 & 0.25 \\
+12 & White & Bg5   & none & 0.03 & 0.03 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/fig_human_posterior.png}
+\caption{Posterior over the eight hypotheses during the human session. Shaded columns are positions in which the participant's move was the first choice of no hypothesis. The posterior converges on noisy-lookahead not because that hypothesis predicts the participant's moves but because it is the only one that tolerates the moves none of them predict.}
+\label{fig:human}
+\end{figure}
+
+\textbf{Results.} Table~\ref{tab:human} and Figure~\ref{fig:human} summarise the session. The final posterior was noisy-lookahead with probability 0.995 (lookahead-material 0.004, everything else below $10^{-3}$): the same label, for the same reason, as the out-of-family three-ply agent of Section~\ref{sec:oof}. Whenever the participant's move coincided with a hypothesis's first choice it was the two-ply family (a forcing check, a clean capture, a rook lift). The other six moves, quiet developing or prophylactic choices such as Ne2, b6 and Bg5, had probability at most 0.09 under every non-random hypothesis. Only the high-temperature two-ply hypothesis survives such moves, so ``noisy lookahead'' is the system's way of saying: calculates at least two plies, and does things whose value none of my hypotheses can express. Figure~\ref{fig:terminal} shows the interface at the end of the session.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_human_terminal.png}
+\caption{The interactive probe at the final position of the human session: the designed position, the participant's move, the move each hypothesis would have played, and the posterior.}
+\label{fig:terminal}
+\end{figure}
+
+We regard the six unexplained moves, not the posterior, as the informative output of this experiment. Each is a concrete, falsifiable proposal for a term missing from the hypothesis class (piece activity, king safety beyond a count of attackers, pawn structure, prophylaxis), and a loop that could propose new hypotheses would take them as its input.
+
+\section{Discussion}
+
+\textbf{What the small exact case teaches.} With a finite hypothesis set and one-move responses every quantity in the loop is exact and cheap, which is what made it possible to run a benchmark, a design study, a misspecification study and a human session in a day on a laptop. The price is realism: the hypothesis class is a toy and the experiments are one move long. We think the trade is worth making at the start of a research programme, because several of the observations above are about the loop rather than about chess and would be expensive to establish in a setting where the objective must be estimated by simulation.
+
+\textbf{Adaptivity pays most where responses are noisy.} Expected information gain is highest for positions where hypotheses disagree sharply, and a fixed battery of such positions is a reasonable baseline. It fails precisely for stochastic targets, whose answers to the ``sharpest'' questions are ambiguous, and for which the right second question depends on the first answer. Since the targets of interest (people, learned policies, language models) are all stochastic, this is the case that matters.
+
+\textbf{Informative versus plausible.} Maximising information gain against a small hypothesis class produces experiments that exploit the class's weaknesses rather than probe the target's competence. A plausibility constraint, whether on the candidate space, on the utility or through a prior over experiments learned from real games, is needed before designed experiments can be shown to human experts. Strong players are the natural judges of plausibility, which is one reason to keep chess as a testbed alongside generated games.
+
+\textbf{The unexplained response as the product.} In every experiment with an out-of-family target the posterior converged confidently on the wrong hypothesis. The useful outputs were the prediction-oriented score, which stopped improving, and the set of responses no hypothesis predicted. A closed loop whose hypothesis class is fixed is a model-selection device; to be a theory-learning device it needs a step that proposes new hypotheses, and the unexplained responses are the natural input to that step. In ATLAS the equivalent flexibility comes from an expressive ensemble; in a program-valued hypothesis space it would come from a program-synthesis step conditioned on the residuals.
+
+\section{Limitations}
+
+The hypothesis set has eight members and three axes of variation; real agents differ in many more ways, and a larger or continuous hypothesis space would require approximate inference and an approximate objective, reintroducing the issues the exact case avoids. Experiments are single positions with single-move responses, so nothing is learned about planning over many moves, memory or learning, which are the phenomena ATLAS studies in bandits. The targets were simulated agents from a nearby family and one human; no external engine, no learned policy such as Maia \citep{mcilroyyoung2020maia}, and no language model were probed. The human study is a self-experiment with $n=1$ and twelve trials and should be read as a demonstration that the loop runs against a human, not as a finding about human chess cognition. The generative designer is a plain hill climber whose outputs are implausible positions; a plausibility constraint was identified but not implemented. The two design objectives were implemented but not compared empirically.
+
+\section{Next steps}
+
+The three extensions below map onto the three deltas between this testbed and the setting ATLAS was built for.
+
+\textbf{Programs as hypotheses.} Replace the fixed menu with a space of symbolic Python programs (search procedures plus evaluation terms) and add a proposal step that synthesises candidates from the moves the current set fails to explain. The present code already treats hypotheses as objects with a policy method, so only the proposal step is new.
+
+\textbf{Design the game, not the position.} Move the design variable from a position to the rules of a game, using a description language such as VGDL \citep{schaul2013vgdl}, so that experiments can probe planning horizon, exploration and learning rather than one-move preferences. Chess positions remain a useful special case because they are the one game-design space with a large population of expert human judges.
+
+\textbf{Frontier models as targets.} The black-box interface used for the human participant is a function from a position to a move; a language model prompted with a FEN fits it unchanged. The misspecification diagnostics of Section~\ref{sec:oof} will matter most there, since no small program is likely to be a member of the right hypothesis class.
+
+Smaller items: compare the exact and pairwise objectives on the same pools; add a plausibility prior learned from master games and measure the information lost by enforcing it; probe open-source engines at fixed depths as targets with a known ground truth outside $\Hyp$; and run the human protocol with several players of different strength, which would also test the prediction that the fraction of unexplained moves grows with playing strength.
+
+\section*{Reproducibility}
+
+Code, data and figures are available at \url{https://github.com/sharifkhan96/chessApp}. The benchmark (Section~\ref{sec:bench}, \texttt{activechess.experiment}), the design study (Section~\ref{sec:designs}, \texttt{activechess.design\_demo}) and the human probe (Section~\ref{sec:human}, \texttt{activechess.human}) are each one command with fixed seeds; the session log of the human experiment and all numbers quoted in this paper are in the repository's results directory.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}

@@ -5,3 +5,9 @@ __pycache__/
 results/human_session_*.json
 results/*.log
 results/benchmark.json
+paper/build/
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out

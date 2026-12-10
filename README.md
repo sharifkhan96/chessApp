@@ -21,6 +21,14 @@ position**, the response is the **move the agent plays**, and the design space i
 **space of legal chess positions**, which the designer explores by evolving positions
 piece by piece.
 
+## Paper
+
+The write-up is in [paper/](paper/): [activechess-paper.pdf](paper/activechess-paper.pdf)
+(preprint, 17 pages) with the LaTeX source in [paper/main.tex](paper/main.tex) and
+[paper/refs.bib](paper/refs.bib). `make` in that folder builds it with pdflatex;
+`make nolatex` builds it without a TeX installation (pandoc + LibreOffice), which is how
+the committed PDF was produced.
+
 ## What is in the loop
 
 | Stage | What it is here | File |
